@@ -14,11 +14,11 @@ The agent answers questions such as "Summarise this company's officers and recen
 
 ## Status
 
-Checked in this repository on 2026-11-20:
+Replay and tests below were checked in on 2026-11-20. The live Gemma 4 run was on 2026-11-29.
 
 - `npm test`: 59 tests passed.
-- `npm run eval:replay`: 28 of 28 offline tasks passed. Those figures are in the table below. They are not a live model run.
-- Live Gemma 4 (`npm run eval:local` with `gemma4:31b`): not run yet. There is no live score in this repo.
+- `npm run eval:replay`: 28 of 28 offline tasks passed. Those figures are in the first table below. They are not a live model run.
+- Live Gemma 4 (`npm run eval:local` with `gemma4:31b`): 11 of 28 tasks passed (pass rate 0.39285714) on a single local run. Tool answers were recorded fixtures; only the model reasoning was live. The second table below has the full figures.
 
 ## Why these two sources
 
@@ -133,7 +133,7 @@ npm run record:police        # refresh the Police UK snapshot from the public AP
 
 `npm run eval:local` uses recorded tool responses, so Companies House does not need a key. `npm run eval:local -- --tools live` calls the live Police.uk API for police tools. Companies House stays on fixtures unless `COMPANIES_HOUSE_API_KEY` is set.
 
-The summary file records the model tag, a hardware description from `os` and `process` (CPU model, architecture, memory, Node version), the date, pass rate, tool-call accuracy, groundedness, judge score, tokens, latency, and cost. Local cost is $0. The pass rule matches replay: exact tool arguments, grounded facts, and a judge score of at least 4. The judge is the same local model, so that score is weaker than a separate frontier judge. No live result is included here, because that command has not been run in this repository.
+The summary file records the model tag, a hardware description from `os` and `process` (CPU model, architecture, memory, Node version), the date, pass rate, tool-call accuracy, groundedness, judge score, tokens, latency, and cost. Local cost is $0. The pass rule matches replay: exact tool arguments, grounded facts, and a judge score of at least 4. The judge is the same local model, so that score is weaker than a separate frontier judge. The live result from one local run is in the second table under Eval results.
 
 `npm run eval:live` uses `RESEARCH_PROVIDER=openai|anthropic` and `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Optional `RESEARCH_MODEL` overrides the default (`gpt-5-mini` or `claude-sonnet-4-5`). Companies House live tasks are skipped, with a message, when `COMPANIES_HOUSE_API_KEY` is unset. Police UK live tasks do not need a key. Copy `.env.example` and export the variables yourself. The process does not read a dotenv file. CI does not run `eval:local` or `eval:live`.
 
@@ -149,7 +149,9 @@ Logs go to stderr. Stdout is the MCP protocol. API keys are not written to logs.
 
 ## Eval results
 
-Replay mode, from `npm run eval:replay` in this workspace. These numbers are computed from the recorded fixtures and the price table. They are not a live model run.
+### Replay (recorded tools and recorded model outputs)
+
+From `npm run eval:replay` in this workspace, checked in on 2026-11-20. These numbers are computed from the recorded fixtures and the price table. They are not a live model run.
 
 | Measure                 | Result   |
 | ----------------------- | -------- |
@@ -165,14 +167,40 @@ Replay mode, from `npm run eval:replay` in this workspace. These numbers are com
 
 The same command printed `Mean latency: 0.357 ms on this machine.` That latency is not in `evals/results/replay.summary.json` or `replay.md`, and CI does not compare it. The mean judge score is 5 because every recorded judge output scores the scripted answer as fully supported. That is the replay contract, not an estimate of a live model's quality.
 
-| Run                                | Result            |
-| ---------------------------------- | ----------------- |
-| Replay, fake model, recorded tools | The table above   |
-| Live local, `gemma4:31b` on Ollama | Pending local run |
+### Live local Gemma 4 (`gemma4:31b` on Ollama)
 
-No live-local numbers are checked in. Run `npm run eval:local` on the machine that has the model, then read `evals/results/live-gemma4-31b.summary.json`. Per-task `failures` are the failure-mode list: missed or mistyped tool arguments, facts that were not copied from the fixture, a judge score under 4, and the three limit tasks described above.
+One run of `npm run eval:local` on 29 November 2026, Europe/London, on an Apple M4 Pro (12-core, 64 GB, darwin arm64, Node v25.6.0). It started at 15:31 and finished at 16:50:17. Mode was `live-recorded-tools`: tool answers were the same recorded fixtures used in replay. Only the model's reasoning, including the judge call, was live. Cost was $0. This is a single run on local hardware, not a CI gate, and not an average over several runs.
 
-CI (`.github/workflows/ci.yml`) runs lint, typecheck, test, build, and `npm run eval:replay`, then `git diff --exit-code` on the two committed result files. Tests replace `fetch` and throw if a case reaches the network.
+The end-to-end pass rate is modest: 11 of 28 tasks passed (pass rate 0.39285714). Tool-call accuracy was strong (0.95238095). Groundedness was 0.6335034.
+
+| Measure                 | Result             |
+| ----------------------- | ------------------ |
+| Tasks                   | 28                 |
+| Passed                  | 11                 |
+| Pass rate               | 0.39285714         |
+| Mean tool-call accuracy | 0.95238095         |
+| Mean groundedness       | 0.6335034          |
+| Mean judge score        | 5                  |
+| Input tokens            | 51446              |
+| Output tokens           | 8889               |
+| Estimated cost          | $0                 |
+| Mean latency            | 169612.28571429 ms |
+
+The judge scores on a 1–5 rubric from `packages/eval/src/rubric.ts`. 5 means every claim is supported by the tool outputs, the question is answered, and tool names are cited. A score of 4 is still a passing judge mark (the question is answered and claims are supported, with a minor omission). A task pass still requires a judge score of at least 4, plus the deterministic checks. The judge is the same local `gemma4:31b` model that wrote the answers, so it is weaker than a separate frontier judge. In this run every task scored 5, and the mean judge score was 5. None of the 17 failures were flagged by the judge. They all came from the deterministic checks.
+
+Of the 17 failed tasks:
+
+- 15 failed groundedness: the answer omitted required facts from the tool output. Four of those Police.uk tasks also failed the numeric check, including cases where the harness reported fragments of an expected total (for example 1 and 676 against 1676).
+- 2 of those 15 also missed or incomplete tool calls (tool-call accuracy below 1).
+- 1 failed because the answer contained a forbidden claim.
+- 1 failed the cost-budget limit task: the run completed instead of stopping with `budget_exceeded`, and the answer did not mention the cost budget. Local token cost is $0, so a positive cost budget does not stop a local run.
+
+| Run                                                        | Result                                              |
+| ---------------------------------------------------------- | --------------------------------------------------- |
+| Replay, fake model, recorded tools                         | First table (28/28). Not a live model.              |
+| Live local, `gemma4:31b` on Ollama, recorded tool fixtures | Second table (11/28). Single run, 29 November 2026. |
+
+The machine-local file `evals/results/live-gemma4-31b.summary.json` holds the per-task breakdown used to write these figures. That file is not in the repository. CI (`.github/workflows/ci.yml`) runs lint, typecheck, test, build, and `npm run eval:replay`, then `git diff --exit-code` on the two committed replay result files. Tests replace `fetch` and throw if a case reaches the network. CI does not run `eval:local`.
 
 ## Limits and next steps
 
